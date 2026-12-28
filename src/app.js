@@ -2,60 +2,47 @@
    collects inputs and keeps the trial copy's data in this browser (the live site saves on the server). */
 (function () {
   'use strict';
-  const E = window.BtwTarget, I = window.BtwI18n, D = window.BTW_DATA;
-  const KEY = 'btw-target-trial-v1';
+  const E = window.BtwTarget, I = window.BtwI18n, ST = window.BtwState, CFG = window.BTW_CONFIG || {};
+  const LIVE = CFG.mode === 'live' && CFG.supabaseUrl && CFG.publishableKey;
+  let D = LIVE ? { trial: false, branches: [], data: {}, monthsList: [], defaultMonth: '', calendar: {} } : window.BTW_DATA;
+  const KEY = LIVE ? 'btw-target-live-v1' : 'btw-target-trial-v1';
   const clone = o => JSON.parse(JSON.stringify(o));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const now = () => new Date().toISOString().slice(0, 16).replace('T', ' ');
 
   function fresh() {
-    return { lang: 'ar', theme: 'light', user: null, view: 'overview', month: D.defaultMonth, branch: D.branches[0].code,
-      settings: {}, settingsLog: [], inputs: {}, calendar: clone(D.calendar || {}), locks: {}, audit: [], seq: 1 };
+    return { lang: 'ar', theme: 'light', user: null, view: 'overview', month: D.defaultMonth, branch: D.branches[0] ? D.branches[0].code : '',
+      settings: {}, settingsLog: [], inputs: {}, calendar: clone(D.calendar || {}), locks: {}, audit: [], roles: {}, products: {}, people: [], sync: null };
   }
+  // The live site keeps only screen preferences in this browser; its data lives on the server.
+  const PREFS = ['lang', 'theme', 'view', 'month', 'branch'];
   function load() { try { const v = localStorage.getItem(KEY); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* trial only */ } }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(LIVE ? Object.fromEntries(PREFS.map(k => [k, S[k]])) : S)); } catch (e) { /* storage blocked */ } }
   let S = Object.assign(fresh(), load() || {});
-  if (!D.monthsList.includes(S.month)) S.month = D.defaultMonth;
+  if (LIVE) S.user = null;
+  if (!LIVE && !D.monthsList.includes(S.month)) S.month = D.defaultMonth;
+  let busy = false, flash = '';
 
   const t = k => (I[S.lang][k] !== undefined ? I[S.lang][k] : k);
   const eff = () => E.settingsWith(S.settings);
   const isAdmin = () => S.user && S.user.role === 'admin';
-  const canSee = code => S.user && (S.user.role !== 'manager' || S.user.branch === code);
+  const canSee = code => S.user && (S.user.role !== 'manager' || (S.user.branches || [S.user.branch]).includes(code));
   const bname = code => { const b = D.branches.find(x => x.code === code); return b ? (S.lang === 'ar' ? b.ar : b.en) : code; };
   const mlabel = k => { const [y, m] = k.split('-').map(Number); return I.months[S.lang][m - 1] + ' ' + y; };
   const fmt = n => (n == null || !isFinite(n) ? '—' : Math.round(n).toLocaleString('en-US'));
   const fmt2 = n => (n == null || !isFinite(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const pct = (x, d = 1) => (x == null || !isFinite(x) ? '—' : (x * 100).toFixed(d) + '%');
-  function audit(action, detail) { S.audit.unshift({ at: now(), by: userLabel(), action, detail }); S.audit = S.audit.slice(0, 1000); }
-  const userLabel = () => (S.user ? (S.user.role === 'manager' ? t('roleManager') + ' · ' + bname(S.user.branch) : t(S.user.role === 'admin' ? 'roleAdmin' : 'roleViewer')) : '');
+  const roleName = r => t(r === 'admin' ? 'roleAdmin' : r === 'manager' ? 'roleManager' : 'roleViewer');
+  const userLabel = () => (S.user ? (S.user.name ? S.user.name + ' · ' : '') + roleName(S.user.role) + (S.user.role === 'manager' ? ' · ' + bname(S.user.branch) : '') : '');
+  const byName = b => (b && typeof b === 'object' ? b.name || b.id : b || '');
+  const detailText = d => (d == null ? '' : typeof d === 'string' ? d : JSON.stringify(d).replace(/[{}"]/g, ' ').replace(/\s+/g, ' ').slice(0, 300));
 
   /* ---------------- data for one branch-month ---------------- */
   function inputsOf(code, month) { return (S.inputs[code] && S.inputs[code][month]) || {}; }
   function evalOne(code, month) {
     const lock = S.locks[month];
     if (lock && lock.snapshot && lock.snapshot[code]) return Object.assign({ locked: true }, lock.snapshot[code]);
-    const i = inputsOf(code, month);
-    const kpi = {
-      complaints: i.complaints === undefined || i.complaints === '' ? null : Number(i.complaints),
-      inspections: (i.inspections || []).filter(v => v !== '' && v != null).map(v => v / 100),
-      mysteries: (i.mysteries || []).filter(v => v !== '' && v != null).map(v => v / 100),
-      training: i.training === undefined || i.training === '' ? null : i.training / 100,
-      violations: (i.violations || []).map(v => ({ severity: v.severity, staff: v.staff, voided: v.status === 'voided' }))
-    };
-    const team = { managers: i.managers == null ? 1 : Number(i.managers), staff: i.staff == null ? 0 : Number(i.staff), payoutPct: i.payoutPct == null ? 1 : i.payoutPct / 100 };
-    const months = D.data[code] || {};
-    const r = E.evaluate({ months, month, calendar: activeCal(code), kpi, team, settings: eff() });
-    r.upcoming = !months[month];
-    r.missing = [];
-    if (r.final && !r.closed) {
-      if (i.staff == null) r.missing.push('staffCount');
-      if (kpi.complaints === null) r.missing.push('complaints');
-      if (!kpi.inspections.length) r.missing.push('inspections');
-      if (!kpi.mysteries.length) r.missing.push('mysteries');
-      if (kpi.training === null) r.missing.push('training');
-    }
-    r.inputs = i;
-    return r;
+    return E.evaluateStored({ months: D.data[code] || {}, month, calendar: S.calendar[code] || [], inputs: inputsOf(code, month), settings: eff() });
   }
   const activeCal = code => (S.calendar[code] || []).filter(c => c.status !== 'voided');
   function statusOf(r) {
@@ -103,11 +90,13 @@
     document.documentElement.dataset.theme = S.theme;
     document.title = 'BTW · ' + t('app');
     if (!S.user) { app.innerHTML = signin(); return; }
-    const views = isAdmin() ? ['overview', 'branch', 'statement', 'inputs', 'calendar', 'settings', 'audit']
+    const views = isAdmin() ? ['overview', 'branch', 'statement', 'inputs', 'calendar', 'settings', 'access', 'audit']
       : S.user.role === 'manager' ? ['branch', 'statement'] : ['overview', 'branch', 'statement', 'audit'];
+    if (!LIVE) views.splice(views.indexOf('access'), views.includes('access') ? 1 : 0);
     if (!views.includes(S.view)) S.view = views[0];
-    if (S.user.role === 'manager') S.branch = S.user.branch;
-    const body = { overview, branch: branchView, statement, inputs, calendar, settings, audit: auditView }[S.view]();
+    if (S.user.role === 'manager' && !canSee(S.branch)) S.branch = S.user.branch;
+    if (!D.monthsList.includes(S.month)) S.month = D.defaultMonth;
+    const body = { overview, branch: branchView, statement, inputs, calendar, settings, access, audit: auditView }[S.view]();
     app.innerHTML = `
       <header class="top"><div class="top-in">
         <a class="wordmark" href="#" data-act="home"><b>BTW</b><i>/BY, THE, WAY/</i></a>
@@ -119,15 +108,20 @@
           <button class="btn ghost small" data-act="theme" aria-pressed="${S.theme === 'dark'}">${S.theme === 'dark' ? '☀' : '☾'}</button>
           <button class="btn ghost small" data-act="signout" title="${esc(userLabel())}">${t('signout')}</button>
         </div></div></header>
-      <main class="main">${D.trial ? `<div class="banner noprint">${t('trial')}</div>` : ''}${body}</main>`;
+      <main class="main">${D.trial ? `<div class="banner noprint">${t('trial')}</div>` : ''}${flash ? `<div class="flag" role="status">${esc(flash)}</div>` : ''}${body}</main>`;
+    flash = '';
   }
   function signin() {
     return `<div class="signin"><div class="card">
       <span class="big-word"><b>BTW</b><i>/BY, THE, WAY/</i></span>
       <h1>${t('app')}</h1>
       <p class="muted small">${t('signinHint')}</p>
-      <label class="field"><span>${t('code')}</span><input type="text" disabled></label>
-      <label class="field"><span>${t('password')}</span><input type="password" disabled></label>
+      ${LIVE ? `<form id="loginForm" class="grid">
+        <label class="field"><span>${t('code')}</span><input type="text" name="identifier" autocomplete="username" required></label>
+        <label class="field"><span>${t('password')}</span><input type="password" name="password" autocomplete="current-password" required></label>
+        <button class="btn" type="submit" ${busy ? 'disabled' : ''}>${t('enter')}</button></form>
+        ${flash ? `<div class="flag" role="alert">${esc(flash)}</div>` : ''}` : `<label class="field"><span>${t('code')}</span><input type="text" disabled></label>
+      <label class="field"><span>${t('password')}</span><input type="password" disabled></label>`}
       ${D.trial ? `<div class="flag">${t('trialAs')}</div>
         <div class="row"><button class="btn" data-act="as" data-role="admin">${t('roleAdmin')}</button>
         <button class="btn ghost" data-act="as" data-role="viewer">${t('roleViewer')}</button></div>
@@ -160,7 +154,8 @@
     const al = alertsFor(S.month);
     return `
       <div class="row between"><div><p class="eyebrow">${t('overview')}</p><h1>${mlabel(S.month)}</h1>
-        <p class="muted small">${anyThrough ? t('through') + ' ' + anyThrough + ' ' + mlabel(S.month) + ' · ' : ''}${t('dataNote')}</p></div>
+        <p class="muted small">${anyThrough ? t('through') + ' ' + anyThrough + ' ' + mlabel(S.month) + ' · ' : ''}${t('dataNote')}</p>
+        ${S.sync && S.sync[0] ? `<p class="small"><span class="pill ${S.sync[0].status === 'ok' ? 'good' : 'bad'}">${t('lastUpdate')}</span> ${esc(String(S.sync[0].finished_at || '').replace('T', ' ').slice(0, 16))} UTC${S.sync[0].status !== 'ok' ? ' · ' + esc(S.sync[0].note) : ''}</p>` : ''}</div>
         <div class="row">${monthPicker()}</div></div>
       <div class="grid kpis">
         ${kpi(t('sales'), fmt(sales), t('allBranches'))}${kpi(t('target'), fmt(tgt))}${kpi(t('achievement'), pct(tgt ? sales / tgt : null))}
@@ -273,7 +268,7 @@
         <td class="n">${p && p.eligible ? fmt(L('roastery').each) : '—'}</td><td class="n"><b>${p ? fmt(p.paid) : '—'}</b></td></tr>`;
     }).join('');
     return `
-      <div class="row between"><div><p class="eyebrow">${t('statement')}</p><h1>${mlabel(S.month)}</h1>${lock ? `<p class="flag">${t('lockedNote')} ${esc(lock.at)} · ${esc(lock.by)}</p>` : ''}</div>
+      <div class="row between"><div><p class="eyebrow">${t('statement')}</p><h1>${mlabel(S.month)}</h1>${lock ? `<p class="flag">${t('lockedNote')} ${esc(String(lock.at).replace('T', ' ').slice(0, 16))} · ${esc(byName(lock.by))}</p>` : ''}</div>
         <div class="row noprint">${monthPicker()}<button class="btn ghost" data-act="csv">${t('exportCsv')}</button>${embedded ? '' : `<button class="btn ghost" data-act="print">${t('print')}</button>`}
         ${isAdmin() ? (lock ? `<button class="btn ghost" data-act="unlock">${t('unlock')}</button>` : `<button class="btn" data-act="lock">${t('lock')}</button>`) : ''}</div></div>
       <div class="tbl-wrap"><table><thead><tr><th>${t('branch')}</th><th class="n">${t('sales')}</th><th class="n">${t('target')}</th><th class="n">${t('achievement')}</th><th class="n">${t('score')}</th><th>${t('status')}</th>
@@ -361,7 +356,6 @@
     ['sPayout', [['payout.gate', 'sGate', 0.01], ['payout.poolRate', 'sPool', 0.001], ['payout.points.manager', 'manager', 0.5], ['payout.points.staff', 'staff', 0.5], ['payout.points.centralKitchen', 'centralKitchen', 0.5], ['payout.points.roastery', 'roastery', 0.5], ['payout.round', 'sRound', 1]]]
   ];
   const getP = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
-  function setP(o, p, v) { const ks = p.split('.'); let c = o; ks.slice(0, -1).forEach(k => { c[k] = c[k] || {}; c = c[k]; }); c[ks[ks.length - 1]] = v; }
   function settings() {
     const s = eff();
     const wsum = Object.values(s.weights).reduce((a, b) => a + b, 0);
@@ -373,13 +367,28 @@
           ${fs.map(([path, label, step]) => `<label class="field"><span>${t(label)} <span class="tiny">${path.split('.').pop()}</span></span><input type="number" step="${step}" name="${path}" value="${getP(s, path)}"></label>`).join('')}</div></div>`).join('')}
         <div class="card"><div class="row"><button class="btn" type="submit">${t('save')}</button></div></div>
       </form>
-      <div class="card"><h2>${t('settingsLog')}</h2><ul class="log">${S.settingsLog.length ? S.settingsLog.map(l => `<li><b>${esc(l.key)}</b>: ${esc(l.old)} → ${esc(l.new)} · <span class="muted">${esc(l.by)} · ${esc(l.at)}</span></li>`).join('') : '<li class="muted">—</li>'}</ul></div>`;
+      <div class="card"><h2>${t('settingsLog')}</h2><ul class="log">${S.settingsLog.length ? S.settingsLog.map(l => `<li><b>${esc(l.key)}</b>: ${esc(l.old)} → ${esc(l.new)} · <span class="muted">${esc(byName(l.by))} · ${esc(String(l.at).replace('T', ' ').slice(0, 16))}</span></li>`).join('') : '<li class="muted">—</li>'}</ul></div>`;
   }
 
+  function access() {
+    const people = (S.people || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const rows = people.map(p => {
+      const r = p.trainingRole === 'admin' ? { role: 'admin', branches: [], auto: true } : S.roles[p.id];
+      return `<tr><td>${esc(p.name)}</td><td class="num">${esc(p.code)}</td><td>${r ? `<span class="pill ${r.role === 'admin' ? 'good' : 'neutral'}">${roleName(r.role)}</span>${r.auto ? ` <span class="tiny muted">${t('autoAdmin')}</span>` : ''}` : '<span class="muted">—</span>'}</td>
+        <td>${r && r.branches && r.branches.length ? r.branches.map(c => `<span class="chip">${esc(bname(c))}</span>`).join(' ') : ''}</td></tr>`;
+    }).join('');
+    return `<div><p class="eyebrow">${t('access')}</p><h1>${t('access')}</h1><p class="muted small">${t('accessHint')}</p></div>
+      <form class="card" id="roleForm"><div class="row">
+        <label class="field"><span>${t('person')}</span><select name="userId" required>${people.filter(p => p.trainingRole !== 'admin').map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.code)}</option>`).join('')}</select></label>
+        <label class="field"><span>${t('role')}</span><select name="role"><option value="manager">${t('roleManager')}</option><option value="admin">${t('roleAdmin')}</option><option value="viewer">${t('roleViewer')}</option><option value="none">${t('noRole')}</option></select></label>
+      </div><div class="chips">${D.branches.map(b => `<label class="chip"><input type="checkbox" name="branches" value="${esc(b.code)}"> ${esc(bname(b.code))}</label>`).join('')}</div>
+      <div class="row"><button class="btn" type="submit">${t('save')}</button></div></form>
+      <div class="tbl-wrap"><table><thead><tr><th>${t('person')}</th><th>${t('code')}</th><th>${t('role')}</th><th>${t('branch')}</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="muted">—</td></tr>'}</tbody></table></div>`;
+  }
   function auditView() {
     return `<div><p class="eyebrow">${t('audit')}</p><h1>${t('audit')}</h1></div>
       <div class="tbl-wrap"><table><thead><tr><th>${t('when')}</th><th>${t('who')}</th><th>${t('what')}</th><th></th></tr></thead><tbody>
-      ${S.audit.length ? S.audit.map(a => `<tr><td class="num">${esc(a.at)}</td><td>${esc(a.by)}</td><td>${esc(a.action)}</td><td class="small muted">${esc(a.detail)}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">—</td></tr>'}
+      ${S.audit.length ? S.audit.map(a => `<tr><td class="num">${esc(String(a.at).replace('T', ' ').slice(0, 16))}</td><td>${esc(byName(a.by))}</td><td>${esc(a.action)}</td><td class="small muted">${esc(detailText(a.detail))}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">—</td></tr>'}
       </tbody></table></div>`;
   }
 
@@ -406,6 +415,71 @@
     });
   }
   const embedded = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+
+  /* ---------------- talking to the server (live) ---------------- */
+  const SESSION = 'btw-session';          // shared with BTW Training on the same site
+  const tok = { get() { try { return localStorage.getItem(SESSION); } catch (e) { return null; } },
+    set(v) { try { v ? localStorage.setItem(SESSION, v) : localStorage.removeItem(SESSION); } catch (e) { /* ignore */ } } };
+  async function call(fn, body) {
+    const headers = { 'Content-Type': 'application/json', apikey: CFG.publishableKey };
+    if (/^eyJ/.test(CFG.publishableKey)) headers.Authorization = 'Bearer ' + CFG.publishableKey;
+    const tk = tok.get(); if (tk) headers['x-btw-session'] = tk;
+    let res, j;
+    try { res = await fetch(String(CFG.supabaseUrl).replace(/\/+$/, '') + '/functions/v1/' + fn, { method: 'POST', headers, body: JSON.stringify(body) }); }
+    catch (e) { throw Object.assign(new Error(t('errNetwork')), { code: 'network' }); }
+    try { j = await res.json(); } catch (e) { j = null; }
+    if (!j || !res.ok || j.error) {
+      const er = (j && j.error) || { code: 'server_config', message: 'HTTP ' + res.status };
+      throw Object.assign(new Error(er.message), { code: er.code });
+    }
+    return j;
+  }
+  function months(view) {
+    // from Jan 2026 (first scheme month) to next month, Riyadh time
+    const nowR = new Date(Date.now() + 3 * 3600000), cur = E.monthKey(nowR.getUTCFullYear(), nowR.getUTCMonth() + 1);
+    const out = []; for (let k = '2026-01'; k <= E.addMonths(cur, 1); k = E.addMonths(k, 1)) out.push(k);
+    return { list: out, cur };
+  }
+  function applyView(v) {
+    const m = months(v);
+    D = { trial: false, branches: v.branches, data: v.data || {}, monthsList: m.list, defaultMonth: m.cur, calendar: v.calendar };
+    Object.assign(S, { settings: v.settings || {}, settingsLog: v.settingsLog || [], inputs: v.inputs || {}, calendar: v.calendar || {},
+      locks: v.locks || {}, audit: v.audit || [], roles: v.roles || {}, products: v.products || {}, people: v.people || [], sync: v.sync || null });
+    S.user = Object.assign({}, v.user, { branch: (v.user.branches || [])[0] || null });
+    if (!D.branches.some(b => b.code === S.branch) && D.branches[0]) S.branch = D.branches[0].code;
+  }
+  async function boot() {
+    if (!LIVE) { render(); return; }
+    if (!tok.get()) { render(); return; }
+    busy = true; render();
+    try { applyView(await call('btw-target', { op: 'me' })); }
+    catch (e) { if (e.code === 'unauthenticated') tok.set(null); flash = e.code === 'no_access' ? t('noAccess') : e.code === 'unauthenticated' ? '' : e.message; }
+    busy = false; save(); render();
+  }
+
+  /* ---------------- one way to change data ----------------
+   * The trial copy runs the shared rules (state.js) here; the live site sends the change and the
+   * server runs the same rules with the signed-in person's identity, then returns the fresh view. */
+  async function change(action) {
+    if (LIVE) {
+      busy = true;
+      try { applyView(await call('btw-target', { op: 'act', action })); flash = t('saved'); }
+      catch (e) { flash = e.message; if (e.code === 'unauthenticated') { tok.set(null); S.user = null; } }
+      busy = false; save(); render(); return;
+    }
+    const doc = { branches: D.branches, settings: S.settings, settingsLog: S.settingsLog, inputs: S.inputs, calendar: S.calendar,
+      locks: S.locks, roles: {}, products: {}, audit: S.audit, unlocked: S.unlocked || [] };
+    const ctx = { actor: { id: 'trial-' + S.user.role, name: userLabel(), role: S.user.role, branches: S.user.branches || [S.user.branch] },
+      now: new Date().toISOString(), settingsNow: eff() };
+    if (action.type === 'month.lock') { ctx.snapshot = {}; D.branches.forEach(b => { ctx.snapshot[b.code] = evalOne(b.code, action.month); }); }
+    try {
+      const r = ST.apply(doc, action, ctx);
+      Object.assign(S, { settings: r.state.settings, settingsLog: r.state.settingsLog, inputs: r.state.inputs, calendar: r.state.calendar, locks: r.state.locks, audit: r.state.audit, unlocked: r.state.unlocked });
+      flash = t('saved');
+    } catch (e) { flash = e.message; }
+    save(); render();
+  }
+
   app.addEventListener('click', async e => {
     const el = e.target.closest('[data-act]'); if (!el) return;
     const a = el.dataset.act;
@@ -413,25 +487,17 @@
     else if (a === 'view') S.view = el.dataset.v;
     else if (a === 'lang') S.lang = S.lang === 'ar' ? 'en' : 'ar';
     else if (a === 'theme') S.theme = S.theme === 'dark' ? 'light' : 'dark';
-    else if (a === 'signout') { audit('signout', ''); S.user = null; }
-    else if (a === 'as') { const role = el.dataset.role; S.user = { role, branch: role === 'manager' ? document.getElementById('asBranch').value : null }; S.view = role === 'manager' ? 'branch' : 'overview'; audit('signin', userLabel()); }
+    else if (a === 'signout') { if (LIVE) tok.set(null); S.user = null; }
+    else if (a === 'as') { const role = el.dataset.role, br = role === 'manager' ? document.getElementById('asBranch').value : null; S.user = { role, branch: br, branches: br ? [br] : [] }; S.view = role === 'manager' ? 'branch' : 'overview'; }
     else if (a === 'open') { S.branch = el.dataset.code; S.view = 'branch'; }
     else if (a === 'print') { window.print(); return; }
     else if (a === 'csv') { if (embedded) { await ask(t('exportCsv'), csvText()); } else csv(); return; }
-    else if (a === 'lock') {
-      const snap = {}; D.branches.forEach(b => { snap[b.code] = evalOne(b.code, S.month); });
-      S.locks[S.month] = { at: now(), by: userLabel(), snapshot: JSON.parse(JSON.stringify(snap)) }; audit('lock month', S.month);
-    } else if (a === 'unlock') { const r = await ask(t('reasonNeeded')); if (!r) return; delete S.locks[S.month]; audit('unlock month', S.month + ' · ' + r); }
-    else if (a === 'void') {
-      const r = await ask(t('reasonNeeded')); if (!r) return;
-      const v = S.inputs[S.branch][S.month].violations[Number(el.dataset.n)]; v.status = 'voided'; v.voidReason = r; audit('void violation', `${bname(S.branch)} ${S.month} ${v.desc} · ${r}`);
-    } else if (a === 'calvoid') {
-      const r = await ask(t('reasonNeeded')); if (!r) return;
-      const c = S.calendar[S.branch][Number(el.dataset.n)]; c.status = 'voided'; c.voidReason = r; audit('void calendar', `${bname(S.branch)} ${c.month} ${c.type} · ${r}`);
-    } else if (a === 'suggest') {
-      const code = el.dataset.code, m = el.dataset.m;
-      (S.calendar[code] = S.calendar[code] || []).push({ month: m, type: 'abnormal', reason: t('suggestLow'), status: 'active' }); audit('calendar add', `${bname(code)} ${m} abnormal`);
-    } else return;
+    else if (a === 'lock') return change({ type: 'month.lock', month: S.month });
+    else if (a === 'unlock') { const r = await ask(t('reasonNeeded')); if (r) change({ type: 'month.unlock', month: S.month, reason: r }); return; }
+    else if (a === 'void') { const r = await ask(t('reasonNeeded')); if (r) change({ type: 'violation.void', code: S.branch, month: S.month, index: Number(el.dataset.n), reason: r }); return; }
+    else if (a === 'calvoid') { const r = await ask(t('reasonNeeded')); if (r) change({ type: 'calendar.void', code: S.branch, index: Number(el.dataset.n), reason: r }); return; }
+    else if (a === 'suggest') return change({ type: 'calendar.add', code: el.dataset.code, entry: { month: el.dataset.m, type: 'abnormal', reason: t('suggestLow') } });
+    else return;
     save(); render();
   });
   app.addEventListener('change', e => {
@@ -440,38 +506,35 @@
     if (el.dataset.ch === 'branch') S.branch = el.value;
     save(); render();
   });
-  app.addEventListener('submit', e => {
+  app.addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target, v = n => (f.elements[n] ? f.elements[n].value : '');
-    const numOrNull = x => (x === '' ? null : Number(x));
-    if (f.id === 'inForm') {
-      const cur = inputsOf(S.branch, S.month);
-      const next = Object.assign({}, cur, {
-        managers: numOrNull(v('managers')), staff: numOrNull(v('staff')), payoutPct: numOrNull(v('payoutPct')),
-        complaints: numOrNull(v('complaints')), training: numOrNull(v('training')),
-        inspections: [0, 1, 2, 3].map(n => numOrNull(v('insp' + n))).filter(x => x !== null),
-        mysteries: [0, 1, 2, 3].map(n => numOrNull(v('mys' + n))).filter(x => x !== null)
-      });
-      const changed = ['managers', 'staff', 'payoutPct', 'complaints', 'training', 'inspections', 'mysteries'].filter(k => JSON.stringify(cur[k]) !== JSON.stringify(next[k]));
-      (S.inputs[S.branch] = S.inputs[S.branch] || {})[S.month] = next;
-      audit('monthly input', `${bname(S.branch)} ${S.month}: ${changed.map(k => k + ' ' + JSON.stringify(cur[k] == null ? '' : cur[k]) + '→' + JSON.stringify(next[k])).join(', ')}`);
-    } else if (f.id === 'vForm') {
-      const i = (S.inputs[S.branch] = S.inputs[S.branch] || {})[S.month] = inputsOf(S.branch, S.month);
-      (i.violations = i.violations || []).push({ date: v('date'), desc: v('desc'), severity: v('severity'), staff: v('staff') === '1', status: 'active', at: now(), by: userLabel() });
-      audit('violation add', `${bname(S.branch)} ${S.month}: ${v('desc')} (${v('severity')})`);
-    } else if (f.id === 'calForm') {
-      (S.calendar[S.branch] = S.calendar[S.branch] || []).push({ month: v('month'), type: v('type'), fromDay: numOrNull(v('fromDay')), toDay: numOrNull(v('toDay')), value: numOrNull(v('value')), reason: v('reason'), status: 'active' });
-      audit('calendar add', `${bname(S.branch)} ${v('month')} ${v('type')} · ${v('reason')}`);
-    } else if (f.id === 'setForm') {
-      const before = eff(), next = clone(S.settings);
-      if (v('salesBasis') !== before.salesBasis) { setP(next, 'salesBasis', v('salesBasis')); S.settingsLog.unshift({ at: now(), by: userLabel(), key: 'salesBasis', old: before.salesBasis, new: v('salesBasis') }); }
-      FIELDS.forEach(([, fs]) => fs.forEach(([path]) => {
-        const nv = Number(v(path)), ov = getP(before, path);
-        if (isFinite(nv) && nv !== ov) { setP(next, path, nv); S.settingsLog.unshift({ at: now(), by: userLabel(), key: path, old: ov, new: nv }); }
-      }));
-      S.settings = next; audit('settings', 'saved');
+    if (f.id === 'loginForm') {
+      busy = true; render();
+      try {
+        const r = await call('btw-api', { op: 'login', identifier: v('identifier'), password: v('password') });
+        tok.set(r.token);
+        if (r.mustChange) { flash = t('mustChange'); tok.set(r.token); }
+        applyView(await call('btw-target', { op: 'me' }));
+        S.view = S.user.role === 'manager' ? 'branch' : 'overview';
+      } catch (er) { flash = er.code === 'no_access' ? t('noAccess') : er.message; }
+      busy = false; save(); render(); return;
     }
-    save(); render();
+    if (f.id === 'inForm') return change({ type: 'inputs.save', code: S.branch, month: S.month, values: {
+      managers: v('managers'), staff: v('staff'), payoutPct: v('payoutPct'), complaints: v('complaints'), training: v('training'),
+      inspections: [0, 1, 2, 3].map(n => v('insp' + n)), mysteries: [0, 1, 2, 3].map(n => v('mys' + n)) } });
+    if (f.id === 'vForm') return change({ type: 'violation.add', code: S.branch, month: S.month, violation: { date: v('date'), desc: v('desc'), severity: v('severity'), staff: v('staff') === '1' } });
+    if (f.id === 'calForm') return change({ type: 'calendar.add', code: S.branch, entry: { month: v('month'), type: v('type'), fromDay: v('fromDay'), toDay: v('toDay'), value: v('value'), reason: v('reason') } });
+    if (f.id === 'setForm') {
+      const changes = [{ path: 'salesBasis', value: v('salesBasis') }];
+      FIELDS.forEach(([, fs]) => fs.forEach(([path]) => changes.push({ path, value: v(path) })));
+      return change({ type: 'settings.save', changes });
+    }
+    if (f.id === 'roleForm') {
+      const branches = [...f.querySelectorAll('input[name=branches]:checked')].map(x => x.value);
+      const p = S.people.find(x => x.id === v('userId'));
+      return change({ type: 'role.set', userId: v('userId'), name: p ? p.name : '', role: v('role'), branches });
+    }
   });
-  render();
+  boot();
 })();

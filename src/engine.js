@@ -325,8 +325,38 @@
     return { month, sales, orders, target: t, mix, achievement, score: sc, payout: pay, forecast: fc, closed, final: !!(m.through && m.through >= daysIn(month)) };
   }
 
+  /* ---------------- 7. from stored inputs (what the screens and the server both use) ----------------
+   * inputs: { managers, staff, payoutPct (0..100), complaints, training (0..100),
+   *           inspections: [0..100], mysteries: [0..100], violations: [{severity, staff, status}] }
+   */
+  function evaluateStored({ months, month, calendar, inputs, settings }) {
+    const i = inputs || {};
+    const has = v => v !== undefined && v !== null && v !== '';
+    const kpi = {
+      complaints: has(i.complaints) ? Number(i.complaints) : null,
+      inspections: (i.inspections || []).filter(has).map(v => v / 100),
+      mysteries: (i.mysteries || []).filter(has).map(v => v / 100),
+      training: has(i.training) ? i.training / 100 : null,
+      violations: (i.violations || []).map(v => ({ severity: v.severity, staff: v.staff, voided: v.status === 'voided' }))
+    };
+    const team = { managers: has(i.managers) ? Number(i.managers) : 1, staff: has(i.staff) ? Number(i.staff) : 0, payoutPct: has(i.payoutPct) ? i.payoutPct / 100 : 1 };
+    const cal = (calendar || []).filter(c => c.status !== 'voided');
+    const r = evaluate({ months: months || {}, month, calendar: cal, kpi, team, settings });
+    r.upcoming = !(months && months[month]);
+    r.missing = [];
+    if (r.final && !r.closed) {
+      if (!has(i.staff)) r.missing.push('staffCount');
+      if (kpi.complaints === null) r.missing.push('complaints');
+      if (!kpi.inspections.length) r.missing.push('inspections');
+      if (!kpi.mysteries.length) r.missing.push('mysteries');
+      if (kpi.training === null) r.missing.push('training');
+    }
+    r.inputs = i;
+    return r;
+  }
+
   return {
     DEFAULT_SETTINGS, settingsWith, monthKey, addMonths, daysIn, closedDays,
-    target, shareOf, mixTarget, score, payout, forecast, evaluate
+    target, shareOf, mixTarget, score, payout, forecast, evaluate, evaluateStored
   };
 });
