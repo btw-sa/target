@@ -1,0 +1,12 @@
+{
+  "name": "btw-target",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BTW branch targets, KPI scoring and incentive points",
+  "scripts": {
+    "test": "node --test test/engine.test.js",
+    "build": "node scripts/build.js",
+    "demo": "node scripts/make-demo.js"
+  },
+  "license": "UNLICENSED"
+}

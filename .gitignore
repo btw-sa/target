@@ -1,0 +1,10 @@
+node_modules/
+site/
+private/
+*.real.js
+data-real*.js
+history*.json
+*.csv
+*.xlsx
+.env
+.env.*
