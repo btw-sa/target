@@ -274,14 +274,14 @@
     }).join('');
     return `
       <div class="row between"><div><p class="eyebrow">${t('statement')}</p><h1>${mlabel(S.month)}</h1>${lock ? `<p class="flag">${t('lockedNote')} ${esc(lock.at)} · ${esc(lock.by)}</p>` : ''}</div>
-        <div class="row noprint">${monthPicker()}<button class="btn ghost" data-act="csv">${t('exportCsv')}</button><button class="btn ghost" data-act="print">${t('print')}</button>
+        <div class="row noprint">${monthPicker()}<button class="btn ghost" data-act="csv">${t('exportCsv')}</button>${embedded ? '' : `<button class="btn ghost" data-act="print">${t('print')}</button>`}
         ${isAdmin() ? (lock ? `<button class="btn ghost" data-act="unlock">${t('unlock')}</button>` : `<button class="btn" data-act="lock">${t('lock')}</button>`) : ''}</div></div>
       <div class="tbl-wrap"><table><thead><tr><th>${t('branch')}</th><th class="n">${t('sales')}</th><th class="n">${t('target')}</th><th class="n">${t('achievement')}</th><th class="n">${t('score')}</th><th>${t('status')}</th>
         <th class="n">${t('pool')}</th><th class="n">${t('payoutPct')}</th><th class="n">${t('pointValue')}</th><th class="n">${t('manager')}</th><th class="n">${t('staff')}</th><th class="n">${t('centralKitchen')}</th><th class="n">${t('roastery')}</th><th class="n">${t('payable')}</th></tr></thead>
         <tbody>${body}</tbody><tfoot><tr><td>${t('total')}</td><td colspan="12"></td><td class="n">${fmt(tot.paid)}</td></tr></tfoot></table></div>
       <div class="grid kpis">${kpi(t('payable'), fmt(tot.paid), 'SAR')}${kpi(t('centralKitchen'), fmt(tot.ck), t('centralTotals'))}${kpi(t('roastery'), fmt(tot.ro), t('centralTotals'))}${kpi(t('retained'), fmt(tot.retained), 'SAR')}</div>`;
   }
-  function csv() {
+  function csvText() {
     const rows = statementRows();
     const head = ['month', 'branch_code', 'branch', 'sales', 'target', 'achievement', 'score', 'eligible', 'pool', 'payout_pct', 'point_value', 'manager_each', 'staff_each', 'staff_count', 'kitchen', 'roastery', 'paid', 'retained'];
     const lines = rows.map(({ b, r }) => {
@@ -289,7 +289,10 @@
       return [S.month, b.code, bname(b.code), Math.round(r.sales), Math.round(r.target.target || 0), r.achievement == null ? '' : r.achievement.toFixed(4), r.score.total, p.eligible ? 1 : 0, p.gross || 0, p.payoutPct == null ? '' : p.payoutPct,
         p.pointValue || 0, L('manager').each || 0, L('staff').each || 0, L('staff').count || 0, L('centralKitchen').each || 0, L('roastery').each || 0, p.paid || 0, p.retained || 0];
     });
-    const text = '\ufeff' + [head, ...lines].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    return [head, ...lines].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  }
+  function csv() {
+    const text = '\ufeff' + csvText();
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
     a.download = `btw-points-${S.month}.csv`; document.body.appendChild(a); a.click(); a.remove();
   }
@@ -381,8 +384,29 @@
   }
 
   /* ---------------- events ---------------- */
-  function ask(msg) { const v = window.prompt(msg); return v && v.trim() ? v.trim() : null; }
-  app.addEventListener('click', e => {
+  // In-page dialog: works where window.prompt is blocked (embedded previews).
+  function ask(msg, text) {
+    return new Promise(done => {
+      const box = document.createElement('div');
+      box.className = 'dlg';
+      box.innerHTML = `<div class="card" role="dialog" aria-modal="true"><h2>${esc(msg)}</h2>
+        ${text != null ? `<textarea rows="8" readonly>${esc(text)}</textarea>` : '<input type="text" id="dlgIn">'}
+        <div class="row"><button class="btn" data-ok>${text != null ? t('copy') : t('save')}</button><button class="btn ghost" data-no>${t('cancel')}</button></div></div>`;
+      document.body.appendChild(box);
+      const inp = box.querySelector('input,textarea'); inp.focus();
+      const close = v => { box.remove(); done(v); };
+      box.addEventListener('click', ev => {
+        if (ev.target.closest('[data-no]') || ev.target === box) close(null);
+        else if (ev.target.closest('[data-ok]')) {
+          if (text != null) { try { navigator.clipboard.writeText(text).catch(() => {}); } catch (e) { /* copy by hand */ } inp.select(); close('ok'); }
+          else { const v = inp.value.trim(); if (v) close(v); else inp.focus(); }
+        }
+      });
+      box.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(null); if (ev.key === 'Enter' && text == null) box.querySelector('[data-ok]').click(); });
+    });
+  }
+  const embedded = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+  app.addEventListener('click', async e => {
     const el = e.target.closest('[data-act]'); if (!el) return;
     const a = el.dataset.act;
     if (a === 'home') { e.preventDefault(); S.view = S.user && S.user.role === 'manager' ? 'branch' : 'overview'; }
@@ -393,16 +417,16 @@
     else if (a === 'as') { const role = el.dataset.role; S.user = { role, branch: role === 'manager' ? document.getElementById('asBranch').value : null }; S.view = role === 'manager' ? 'branch' : 'overview'; audit('signin', userLabel()); }
     else if (a === 'open') { S.branch = el.dataset.code; S.view = 'branch'; }
     else if (a === 'print') { window.print(); return; }
-    else if (a === 'csv') { csv(); return; }
+    else if (a === 'csv') { if (embedded) { await ask(t('exportCsv'), csvText()); } else csv(); return; }
     else if (a === 'lock') {
       const snap = {}; D.branches.forEach(b => { snap[b.code] = evalOne(b.code, S.month); });
       S.locks[S.month] = { at: now(), by: userLabel(), snapshot: JSON.parse(JSON.stringify(snap)) }; audit('lock month', S.month);
-    } else if (a === 'unlock') { const r = ask(t('reasonNeeded')); if (!r) return; delete S.locks[S.month]; audit('unlock month', S.month + ' · ' + r); }
+    } else if (a === 'unlock') { const r = await ask(t('reasonNeeded')); if (!r) return; delete S.locks[S.month]; audit('unlock month', S.month + ' · ' + r); }
     else if (a === 'void') {
-      const r = ask(t('reasonNeeded')); if (!r) return;
+      const r = await ask(t('reasonNeeded')); if (!r) return;
       const v = S.inputs[S.branch][S.month].violations[Number(el.dataset.n)]; v.status = 'voided'; v.voidReason = r; audit('void violation', `${bname(S.branch)} ${S.month} ${v.desc} · ${r}`);
     } else if (a === 'calvoid') {
-      const r = ask(t('reasonNeeded')); if (!r) return;
+      const r = await ask(t('reasonNeeded')); if (!r) return;
       const c = S.calendar[S.branch][Number(el.dataset.n)]; c.status = 'voided'; c.voidReason = r; audit('void calendar', `${bname(S.branch)} ${c.month} ${c.type} · ${r}`);
     } else if (a === 'suggest') {
       const code = el.dataset.code, m = el.dataset.m;
