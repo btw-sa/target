@@ -12,7 +12,7 @@
 
   function fresh() {
     return { lang: 'ar', theme: 'light', user: null, view: 'overview', month: D.defaultMonth, branch: D.branches[0] ? D.branches[0].code : '',
-      settings: {}, settingsLog: [], inputs: {}, calendar: clone(D.calendar || {}), locks: {}, audit: [], roles: {}, products: {}, people: [], sync: null };
+      settings: {}, settingsLog: [], inputs: {}, calendar: clone(D.calendar || {}), locks: {}, audit: [], roles: {}, products: clone(D.products || {}), people: [], sync: null };
   }
   // The live site keeps only screen preferences in this browser; its data lives on the server.
   const PREFS = ['lang', 'theme', 'view', 'month', 'branch'];
@@ -32,6 +32,10 @@
   const fmt = n => (n == null || !isFinite(n) ? '—' : Math.round(n).toLocaleString('en-US'));
   const fmt2 = n => (n == null || !isFinite(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const pct = (x, d = 1) => (x == null || !isFinite(x) ? '—' : (x * 100).toFixed(d) + '%');
+  // exact percentage without rounding a 89.6% up to "90%" (a visit score must show what was counted)
+  const pctX = x => (x == null || !isFinite(x) ? '—' : String(Math.round(x * 1000) / 10) + '%');
+  const tf = (k, o) => t(k).replace(/\{(\w+)\}/g, (_, x) => (o[x] == null ? '' : o[x]));
+  const SECTIONS = ['Coffee', 'Dessert', 'Bakery', 'Sandwich', 'Other'];
   const roleName = r => t(r === 'admin' ? 'roleAdmin' : r === 'manager' ? 'roleManager' : 'roleViewer');
   const userLabel = () => (S.user ? (S.user.name ? S.user.name + ' · ' : '') + roleName(S.user.role) + (S.user.role === 'manager' ? ' · ' + bname(S.user.branch) : '') : '');
   const byName = b => (b && typeof b === 'object' ? b.name || b.id : b || '');
@@ -90,13 +94,13 @@
     document.documentElement.dataset.theme = S.theme;
     document.title = 'BTW · ' + t('app');
     if (!S.user) { app.innerHTML = signin(); return; }
-    const views = isAdmin() ? ['overview', 'branch', 'statement', 'inputs', 'calendar', 'settings', 'access', 'audit']
-      : S.user.role === 'manager' ? ['branch', 'statement'] : ['overview', 'branch', 'statement', 'audit'];
+    const views = isAdmin() ? ['overview', 'board', 'branch', 'statement', 'inputs', 'products', 'calendar', 'settings', 'access', 'audit']
+      : S.user.role === 'manager' ? ['branch', 'statement'] : ['overview', 'board', 'branch', 'statement', 'audit'];
     if (!LIVE) views.splice(views.indexOf('access'), views.includes('access') ? 1 : 0);
     if (!views.includes(S.view)) S.view = views[0];
     if (S.user.role === 'manager' && !canSee(S.branch)) S.branch = S.user.branch;
     if (!D.monthsList.includes(S.month)) S.month = D.defaultMonth;
-    const body = { overview, branch: branchView, statement, inputs, calendar, settings, access, audit: auditView }[S.view]();
+    const body = { overview, board, branch: branchView, statement, inputs, products: productsView, calendar, settings, access, audit: auditView }[S.view]();
     app.innerHTML = `
       <header class="top"><div class="top-in">
         <a class="wordmark" href="#" data-act="home"><b>BTW</b><i>/BY, THE, WAY/</i></a>
@@ -212,15 +216,129 @@
           ${scoreRow('kSales', 'sales', s.weights.sales, pct(r.achievement))}
           ${scoreRow('kMix', 'mix', s.weights.mix, `${t('share')} ${pct(r.mix.share)} · ${t('shareTarget')} ${pct(r.mix.target)}`)}
           ${scoreRow('kComplaints', 'complaints', s.weights.complaints, `${i.complaints} · ${t('complaintRate')} ${pct(f.complaintRate, 2)}`, i.complaints != null && i.complaints !== '')}
-          ${scoreRow('kInspection', 'inspection', s.weights.inspection, `${t('lowest')} ${pct(f.lowestInspection, 0)}`, f.lowestInspection != null)}
-          ${scoreRow('kMystery', 'mystery', s.weights.mystery, `${t('lowest')} ${pct(f.lowestMystery, 0)}`, f.lowestMystery != null)}
+          ${scoreRow('kInspection', 'inspection', s.weights.inspection, `${t('lowest')} ${pctX(f.lowestInspection)}`, f.lowestInspection != null)}
+          ${scoreRow('kMystery', 'mystery', s.weights.mystery, `${t('lowest')} ${pctX(f.lowestMystery)}`, f.lowestMystery != null)}
           ${scoreRow('kTraining', 'training', s.weights.training, pct(i.training / 100, 0), i.training != null && i.training !== '')}
           ${scoreRow('kViolations', 'violations', s.weights.violations, `${f.counted}${r.score.cancelled ? ' · ' + t('cancelled') : ''}`)}
           </tbody><tfoot><tr><td>${t('total')}</td><td></td><td class="n">${fmt2(r.score.total)} / ${r.score.max}</td></tr></tfoot></table></div></div>
       </div>
+      ${sectionsCard(code, r)}
       ${pointsCard(r)}
       <div class="card chart"><h2>${t('history')}</h2>${chart(code)}</div>`}`;
   }
+  // sales of one branch-month by section, on the sales basis of the settings
+  function sectionsOf(code, month) {
+    const m = (D.data[code] || {})[month], b = eff().salesBasis;
+    const sec = m && m.sections && m.sections[b];
+    if (!sec) return null;
+    const keys = sec.Unclassified > 0 ? [...SECTIONS, 'Unclassified'] : SECTIONS;
+    const total = keys.reduce((a, k) => a + (sec[k] || 0), 0);
+    return { keys, sec, total };
+  }
+  function sectionsCard(code, r) {
+    const x = sectionsOf(code, S.month); if (!x) return '';
+    return `<div class="card"><h2>${t('boardSections')} <span class="tiny muted">${t('basisNow')}: ${t(eff().salesBasis === 'all' ? 'basisAll' : 'basisCashier')}</span></h2>
+      <div class="tbl-wrap"><table><thead><tr><th>${t('section')}</th><th class="n">${t('sales')}</th><th class="n">${t('share')}</th></tr></thead><tbody>
+      ${x.keys.map(k => `<tr${k === 'Unclassified' ? ' class="warnrow"' : ''}><td>${t(k)}</td><td class="n">${fmt(x.sec[k])}</td><td class="n">${pct(x.total ? x.sec[k] / x.total : null)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><td>${t('mixShare')}</td><td class="n">${t('shareTarget')} ${pct(r.mix.target)}</td><td class="n">${pct(r.mix.share)}</td></tr></tfoot></table></div></div>`;
+  }
+
+  /* ---------------- all branches in one table (like the monthly sheet) ---------------- */
+  const SCORE_KEYS = [['sales', 'kSales'], ['mix', 'kMix'], ['complaints', 'kComplaints'], ['inspection', 'kInspection'], ['mystery', 'kMystery'], ['training', 'kTraining'], ['violations', 'kViolations']];
+  // an item the branch has no input for yet shows "—", not a zero that looks like a result
+  function entered(r, k) {
+    const i = r.inputs || {}, f = r.score.facts || {}, has = v => v != null && v !== '';
+    if (k === 'complaints') return has(i.complaints);
+    if (k === 'training') return has(i.training);
+    if (k === 'inspection') return f.lowestInspection != null;
+    if (k === 'mystery') return f.lowestMystery != null;
+    return true;
+  }
+  function boardRows() { return D.branches.filter(b => canSee(b.code)).map(b => ({ b, r: evalOne(b.code, S.month), x: sectionsOf(b.code, S.month) })); }
+  function board() {
+    const rows = boardRows(), w = eff().weights;
+    const anyUncl = rows.some(({ x }) => x && x.sec.Unclassified > 0);
+    const secKeys = anyUncl ? [...SECTIONS, 'Unclassified'] : SECTIONS;
+    const tot = { sales: 0, target: 0, sec: Object.fromEntries(secKeys.map(k => [k, 0])) };
+    const scoreBody = rows.map(({ b, r }) => {
+      const [cls, st] = statusOf(r), show = !(r.closed || r.upcoming);
+      if (!r.closed) { tot.sales += r.sales || 0; tot.target += r.target.target || 0; }
+      return `<tr class="click" data-act="open" data-code="${b.code}"><td><b>${esc(bname(b.code))}</b></td>
+        <td class="n">${r.closed ? '—' : fmt(r.sales)}</td><td class="n">${fmt(r.target.target)}</td><td class="n">${r.closed ? '—' : pct(r.achievement)}</td>
+        ${SCORE_KEYS.map(([k]) => `<td class="n">${show && entered(r, k) ? fmt2(r.score.lines[k]) : `<span class="muted" title="${t('notEntered')}">—</span>`}</td>`).join('')}
+        <td class="n"><b>${show ? fmt2(r.score.total) : '—'}</b>${show && !r.final ? ' <span class="tiny muted">*</span>' : ''}</td><td><span class="pill ${cls}">${st}</span></td>
+        <td class="n">${r.final && r.payout && r.payout.eligible ? fmt(r.payout.paid) : '—'}</td></tr>`;
+    }).join('');
+    const secBody = rows.map(({ b, r, x }) => {
+      if (x) secKeys.forEach(k => { tot.sec[k] += x.sec[k] || 0; });
+      return `<tr><td><b>${esc(bname(b.code))}</b></td>${secKeys.map(k => `<td class="n${k === 'Unclassified' && x && x.sec[k] > 0 ? ' warn' : ''}">${x ? fmt(x.sec[k]) : '—'}</td>`).join('')}
+        <td class="n">${x ? fmt(x.total) : '—'}</td><td class="n">${pct(r.mix.share)}</td><td class="n">${pct(r.mix.target)}</td><td class="n">${fmt2(r.score.lines.mix)}</td></tr>`;
+    }).join('');
+    const secAll = secKeys.reduce((a, k) => a + tot.sec[k], 0);
+    return `
+      <div class="row between"><div><p class="eyebrow">${t('board')}</p><h1>${mlabel(S.month)}</h1>
+        <p class="muted small">${t('basisNow')}: ${t(eff().salesBasis === 'all' ? 'basisAll' : 'basisCashier')} · * ${t('provisional')}</p></div>
+        <div class="row noprint">${monthPicker()}<button class="btn ghost" data-act="boardcsv">${t('exportCsv')}</button></div></div>
+      <div class="card"><h2>${t('boardScore')}</h2><div class="tbl-wrap"><table class="sheet"><thead><tr><th>${t('branch')}</th><th class="n">${t('sales')}</th><th class="n">${t('target')}</th><th class="n">${t('achievement')}</th>
+        ${SCORE_KEYS.map(([k, label]) => `<th class="n">${t(label)}<br><span class="tiny">${t('of')} ${w[k]}</span></th>`).join('')}
+        <th class="n">${t('total')}<br><span class="tiny">${t('of')} ${Object.values(w).reduce((a, v) => a + v, 0)}</span></th><th>${t('status')}</th><th class="n">${t('payable')}</th></tr></thead>
+        <tbody>${scoreBody}</tbody><tfoot><tr><td>${t('total')}</td><td class="n">${fmt(tot.sales)}</td><td class="n">${fmt(tot.target)}</td><td class="n">${pct(tot.target ? tot.sales / tot.target : null)}</td><td colspan="${SCORE_KEYS.length + 3}"></td></tr></tfoot></table></div></div>
+      <div class="card"><h2>${t('boardSections')}</h2><div class="tbl-wrap"><table class="sheet"><thead><tr><th>${t('branch')}</th>${secKeys.map(k => `<th class="n">${t(k)}</th>`).join('')}
+        <th class="n">${t('total')}</th><th class="n">${t('mixShare')}</th><th class="n">${t('shareTarget')}</th><th class="n">${t('kMix')}<br><span class="tiny">${t('of')} ${w.mix}</span></th></tr></thead>
+        <tbody>${secBody}</tbody><tfoot><tr><td>${t('total')}</td>${secKeys.map(k => `<td class="n">${fmt(tot.sec[k])}</td>`).join('')}<td class="n">${fmt(secAll)}</td>
+        <td class="n">${pct(secAll ? (tot.sec.Dessert + tot.sec.Bakery + tot.sec.Sandwich) / secAll : null)}</td><td colspan="2"></td></tr></tfoot></table></div></div>`;
+  }
+  function boardCsv() {
+    const head = ['month', 'branch_code', 'branch', 'sales', 'target', 'achievement', ...SCORE_KEYS.map(([k]) => 'score_' + k), 'score_total', 'paid', ...SECTIONS.map(k => 'sales_' + k.toLowerCase()), 'sales_unclassified', 'mix_share', 'mix_target'];
+    const lines = boardRows().map(({ b, r, x }) => [S.month, b.code, bname(b.code), Math.round(r.sales || 0), Math.round(r.target.target || 0), r.achievement == null ? '' : r.achievement.toFixed(4),
+      ...SCORE_KEYS.map(([k]) => r.score.lines[k]), r.score.total, r.payout && r.final ? r.payout.paid : '', ...SECTIONS.map(k => (x ? Math.round(x.sec[k] || 0) : '')), x ? Math.round(x.sec.Unclassified || 0) : '',
+      r.mix.share == null ? '' : r.mix.share.toFixed(4), r.mix.target == null ? '' : r.mix.target.toFixed(4)]);
+    return [head, ...lines].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  }
+
+  /* ---------------- products and their sections ---------------- */
+  let prodFilter = '';
+  const prodDraft = {};
+  function productsView() {
+    const codes = D.branches.filter(b => canSee(b.code)).map(b => b.code);
+    const list = {};
+    let anyItems = false;
+    for (const code of codes) {
+      const m = (D.data[code] || {})[S.month] || {};
+      if (Array.isArray(m.items)) anyItems = true;
+      for (const [sku, name, all, cashier] of m.items || []) {
+        const p = list[sku] = list[sku] || { sku, name: '', all: 0, cashier: 0, by: {} };
+        if (name) p.name = name;
+        p.all += all || 0; p.cashier += cashier || 0; p.by[code] = (p.by[code] || 0) + (all || 0);
+      }
+      for (const u of m.unknown || []) { const p = list[u.sku] = list[u.sku] || { sku: u.sku, name: u.name || '', all: 0, cashier: 0, by: {}, fromUnknown: true }; if (!p.name) p.name = u.name || ''; if (p.fromUnknown) { p.all += u.sales || 0; p.by[code] = (p.by[code] || 0) + (u.sales || 0); } }
+    }
+    const secOf = sku => prodDraft[sku] || S.products[sku] || '';
+    const sold = Object.values(list);
+    const unsold = Object.keys(S.products).filter(k => !list[k]).sort();
+    const pass = sku => !prodFilter || (prodFilter === 'Unclassified' ? !secOf(sku) : secOf(sku) === prodFilter);
+    const rows = sold.filter(p => pass(p.sku)).sort((a, b) => (!secOf(a.sku) === !secOf(b.sku) ? b.all - a.all : !secOf(a.sku) ? -1 : 1));
+    const uncl = sold.filter(p => !secOf(p.sku)).length;
+    const dirty = Object.keys(prodDraft).length;
+    const pick = sku => `<select data-sku="${esc(sku)}" class="${secOf(sku) ? '' : 'bad'}">${secOf(sku) ? '' : `<option value="">${t('Unclassified')}</option>`}${SECTIONS.map(k => `<option value="${k}" ${secOf(sku) === k ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>`;
+    const totAll = rows.reduce((a, p) => a + p.all, 0);
+    return `
+      <div class="row between"><div><p class="eyebrow">${t('products')}</p><h1>${t('products')} · ${mlabel(S.month)}</h1><p class="muted small">${t('prodHint')}</p></div>
+        <div class="row">${monthPicker()}<label class="field"><span>${t('section')}</span><select data-ch="prodFilter"><option value="">${t('allSections')}</option>
+          ${[...SECTIONS, 'Unclassified'].map(k => `<option value="${k}" ${prodFilter === k ? 'selected' : ''}>${t(k)}</option>`).join('')}</select></label>
+          <button class="btn" data-act="prodsave" ${dirty ? '' : 'disabled'}>${t('save')}${dirty ? ' (' + dirty + ')' : ''}</button></div></div>
+      ${!anyItems ? `<p class="flag">${t('prodNoItems')}</p>` : ''}
+      ${uncl ? `<p class="flag">${t('prodUncl')} (${uncl})</p>` : ''}
+      ${dirty ? `<p class="flag">${t('unsaved')}: ${dirty}</p>` : ''}
+      <div class="tbl-wrap"><table class="sheet"><thead><tr><th>${t('sku')}</th><th>${t('product')}</th><th>${t('section')}</th><th class="n">${t('sales')}</th>
+        ${codes.map(c => `<th class="n">${esc(bname(c))}</th>`).join('')}</tr></thead><tbody>
+        ${rows.length ? rows.map(p => `<tr><td class="num tiny">${esc(p.sku)}</td><td>${esc(p.name) || '<span class="muted">—</span>'}</td><td>${pick(p.sku)}</td><td class="n"><b>${fmt(p.all)}</b></td>
+          ${codes.map(c => `<td class="n">${p.by[c] ? fmt(p.by[c]) : '<span class="muted">—</span>'}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${4 + codes.length}" class="muted">—</td></tr>`}
+        </tbody>${rows.length ? `<tfoot><tr><td colspan="3">${t('total')}</td><td class="n">${fmt(totAll)}</td>${codes.map(c => `<td class="n">${fmt(rows.reduce((a, p) => a + (p.by[c] || 0), 0))}</td>`).join('')}</tr></tfoot>` : ''}</table></div>
+      ${unsold.filter(pass).length ? `<div class="card"><h2>${t('noSalesMonth')}</h2><div class="tbl-wrap"><table><thead><tr><th>${t('sku')}</th><th>${t('section')}</th></tr></thead><tbody>
+        ${unsold.filter(pass).map(k => `<tr><td class="num tiny">${esc(k)}</td><td>${pick(k)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+  }
+
   function pointsCard(r) {
     const p = r.payout; if (!p || r.upcoming) return '';
     if (!p.eligible) return `<div class="card"><h2>${t('pointsSplit')}</h2><p>${p.reason === 'cancelled_major_violation' ? t('cancelled') : t('gateMiss')}</p></div>`;
@@ -286,31 +404,50 @@
     });
     return [head, ...lines].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
   }
-  function csv() {
-    const text = '\ufeff' + csvText();
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-    a.download = `btw-points-${S.month}.csv`; document.body.appendChild(a); a.click(); a.remove();
+  function download(body, name) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + body], { type: 'text/csv;charset=utf-8' }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
   }
+  function csv() { download(csvText(), `btw-points-${S.month}.csv`); }
 
   /* ---------------- monthly input ---------------- */
   function inputs() {
     const code = S.branch, i = inputsOf(code, S.month), lock = S.locks[S.month];
     const dis = lock ? 'disabled' : '';
-    const four = (name, arr) => [0, 1, 2, 3].map(n => `<input type="number" min="0" max="100" step="0.1" name="${name}${n}" value="${arr && arr[n] != null ? arr[n] : ''}" ${dis}>`).join('');
+    const s = eff(), w = s.weights, th = s.thresholds, pts = s.payout.points;
+    const p0 = x => String(Math.round(x * 10000) / 100) + '%';
+    // one dropdown per visit, 1 to 100; an older value with decimals stays selectable as it was saved
+    const visitSel = (name, n, v) => {
+      const has = v != null && v !== '';
+      const opts = Array.from({ length: 100 }, (_, k) => 100 - k);
+      if (has && !opts.includes(Number(v))) opts.push(Number(v)), opts.sort((a, b) => b - a);
+      return `<label class="field visit"><span>${t('visitN')} ${n + 1}</span><select name="${name}${n}" ${dis}><option value="">—</option>
+        ${opts.map(o => `<option value="${o}" ${has && Number(v) === o ? 'selected' : ''}>${o}%</option>`).join('')}</select></label>`;
+    };
+    const visits = (name, arr, weight, label) => {
+      const vals = (arr || []).filter(x => x != null && x !== '').map(Number);
+      const low = vals.length ? Math.min(...vals) / 100 : null;
+      const got = low == null ? 0 : low >= th.visitFull ? weight : low >= th.visitHalf ? weight / 2 : 0;
+      return `<fieldset class="field box"><legend>${t(label)}</legend>
+        <p class="hint">${tf('hVisits', { f: p0(th.visitFull), h: p0(th.visitHalf), w: weight })}</p>
+        <div class="row">${[0, 1, 2, 3].map(n => visitSel(name, n, arr && arr[n])).join('')}</div>
+        ${low != null ? `<p class="hint"><b>${tf('hVisitsNow', { v: pctX(low), p: fmt2(got), w: weight })}</b></p>` : ''}</fieldset>`;
+    };
+    const box = (label, hint, input) => `<label class="field box"><span>${t(label)}</span><span class="hint">${hint}</span>${input}</label>`;
     const vio = i.violations || [];
     return `
       <div class="row between"><div><p class="eyebrow">${t('inputs')}</p><h1>${esc(bname(code))} · ${mlabel(S.month)}</h1></div><div class="row">${branchPicker()}${monthPicker()}</div></div>
       ${lock ? `<p class="flag">${t('lockedNote')}</p>` : ''}
       <form class="card" id="inForm">
-        <div class="row">
-          <label class="field"><span>${t('managers')}</span><input type="number" min="0" step="1" name="managers" value="${i.managers == null ? 1 : i.managers}" ${dis}></label>
-          <label class="field"><span>${t('staffCount')}</span><input type="number" min="0" step="1" name="staff" value="${i.staff == null ? '' : i.staff}" ${dis}></label>
-          <label class="field"><span>${t('payoutPct')}</span><input type="number" min="0" max="100" step="1" name="payoutPct" value="${i.payoutPct == null ? 100 : i.payoutPct}" ${dis}></label>
-          <label class="field"><span>${t('complaints')}</span><input type="number" min="0" step="1" name="complaints" value="${i.complaints == null ? '' : i.complaints}" ${dis}></label>
-          <label class="field"><span>${t('training')}</span><input type="number" min="0" max="100" step="0.1" name="training" value="${i.training == null ? '' : i.training}" ${dis}><span class="tiny">${t('trainingAuto')}</span></label>
+        <div class="boxes">
+          ${box('managers', tf('hManagers', { p: pts.manager }), `<input type="number" min="0" step="1" name="managers" value="${i.managers == null ? 1 : i.managers}" ${dis}>`)}
+          ${box('staffCount', tf('hStaff', { p: pts.staff }), `<input type="number" min="0" step="1" name="staff" value="${i.staff == null ? '' : i.staff}" ${dis}>`)}
+          ${box('payoutPct', t('hPayout'), `<input type="number" min="0" max="100" step="1" name="payoutPct" value="${i.payoutPct == null ? 100 : i.payoutPct}" ${dis}>`)}
+          ${box('complaints', tf('hComplaints', { f: p0(th.complaintsFull), h: p0(th.complaintsHalf), w: w.complaints }), `<input type="number" min="0" step="1" name="complaints" value="${i.complaints == null ? '' : i.complaints}" ${dis}>`)}
+          ${box('training', tf('hTraining', { m: p0(th.trainingMin), w: w.training }) + ' ' + t('trainingAuto'), `<input type="number" min="0" max="100" step="0.1" name="training" value="${i.training == null ? '' : i.training}" ${dis}>`)}
         </div>
-        <label class="field"><span>${t('inspections')}</span><div class="row">${four('insp', i.inspections)}</div></label>
-        <label class="field"><span>${t('mysteries')}</span><div class="row">${four('mys', i.mysteries)}</div></label>
+        ${visits('insp', i.inspections, w.inspection, 'inspections')}
+        ${visits('mys', i.mysteries, w.mystery, 'mysteries')}
         ${lock ? '' : `<div class="row"><button class="btn" type="submit">${t('save')}</button></div>`}
       </form>
       <div class="card"><h2>${t('violations')}</h2>
@@ -468,13 +605,13 @@
       busy = false; save(); render(); return;
     }
     const doc = { branches: D.branches, settings: S.settings, settingsLog: S.settingsLog, inputs: S.inputs, calendar: S.calendar,
-      locks: S.locks, roles: {}, products: {}, audit: S.audit, unlocked: S.unlocked || [] };
+      locks: S.locks, roles: {}, products: S.products || {}, audit: S.audit, unlocked: S.unlocked || [] };
     const ctx = { actor: { id: 'trial-' + S.user.role, name: userLabel(), role: S.user.role, branches: S.user.branches || [S.user.branch] },
       now: new Date().toISOString(), settingsNow: eff() };
     if (action.type === 'month.lock') { ctx.snapshot = {}; D.branches.forEach(b => { ctx.snapshot[b.code] = evalOne(b.code, action.month); }); }
     try {
       const r = ST.apply(doc, action, ctx);
-      Object.assign(S, { settings: r.state.settings, settingsLog: r.state.settingsLog, inputs: r.state.inputs, calendar: r.state.calendar, locks: r.state.locks, audit: r.state.audit, unlocked: r.state.unlocked });
+      Object.assign(S, { settings: r.state.settings, settingsLog: r.state.settingsLog, inputs: r.state.inputs, calendar: r.state.calendar, locks: r.state.locks, audit: r.state.audit, unlocked: r.state.unlocked, products: r.state.products });
       flash = t('saved');
     } catch (e) { flash = e.message; }
     save(); render();
@@ -492,6 +629,14 @@
     else if (a === 'open') { S.branch = el.dataset.code; S.view = 'branch'; }
     else if (a === 'print') { window.print(); return; }
     else if (a === 'csv') { if (embedded) { await ask(t('exportCsv'), csvText()); } else csv(); return; }
+    else if (a === 'boardcsv') { if (embedded) { await ask(t('exportCsv'), boardCsv()); } else download(boardCsv(), `btw-branches-${S.month}.csv`); return; }
+    else if (a === 'prodsave') {
+      const products = Object.assign({}, prodDraft);
+      if (!Object.keys(products).length) return;
+      await change({ type: 'products.save', products });
+      Object.keys(prodDraft).forEach(k => { if (S.products[k] === prodDraft[k]) delete prodDraft[k]; });
+      render(); return;
+    }
     else if (a === 'lock') return change({ type: 'month.lock', month: S.month });
     else if (a === 'unlock') { const r = await ask(t('reasonNeeded')); if (r) change({ type: 'month.unlock', month: S.month, reason: r }); return; }
     else if (a === 'void') { const r = await ask(t('reasonNeeded')); if (r) change({ type: 'violation.void', code: S.branch, month: S.month, index: Number(el.dataset.n), reason: r }); return; }
@@ -501,9 +646,16 @@
     save(); render();
   });
   app.addEventListener('change', e => {
+    const sk = e.target.closest('select[data-sku]');
+    if (sk) {
+      const sku = sk.dataset.sku;
+      if (!sk.value || sk.value === S.products[sku]) delete prodDraft[sku]; else prodDraft[sku] = sk.value;
+      render(); return;
+    }
     const el = e.target.closest('[data-ch]'); if (!el) return;
     if (el.dataset.ch === 'month') S.month = el.value;
     if (el.dataset.ch === 'branch') S.branch = el.value;
+    if (el.dataset.ch === 'prodFilter') prodFilter = el.value;
     save(); render();
   });
   app.addEventListener('submit', async e => {

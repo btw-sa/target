@@ -7,7 +7,8 @@
  *   months    [{ month: 'YYYY-MM', through: N }]  — day N is the last full day to count
  *   branchIds { RD03002: '<foodics branch id>', … }
  *   products  { '<sku>': 'Coffee' | 'Dessert' | 'Bakery' | 'Sandwich' | 'Other' }  (from op "config")
- *   → rows ready for op "importSales": [{ code, month, data: { sales, orders, sections, through, daily, unknown } }]
+ *   → rows ready for op "importSales": [{ code, month, data: { sales, orders, sections, through, daily, unknown, items } }]
+ *     items: [[sku, name, net sales all channels, net sales cashier]] for every product sold that month
  *
  * Step 2 (in a btw-sa.github.io/target tab, signed in as a full-access user):
  *     await btwTargetImport(rows)
@@ -56,14 +57,21 @@
         o.sales.all += r.net_sales || 0; o.orders.all += r.order_count || 0;
         if (Number(r.order_source) === 1) { o.sales.cashier += r.net_sales || 0; o.orders.cashier += r.order_count || 0; }
       }
-      // product mix per branch
+      // product mix per branch; items keeps each product: [sku, name, all channels, cashier]
+      const items = {};
       for (const [code, id] of Object.entries(branchIds)) {
+        items[code] = {};
         const o = out[code];
         for (const p of await reading({ url: '/v2/sales-by-product', filters: { branches: [id] }, group_by: 'order_source', page: 1, date })) {
           const sec = products[p.product_sku] || 'Unclassified';
           const v = p.net_sales || 0;
           o.sections.all[sec] += v;
           if (Number(p.order_source) === 1) o.sections.cashier[sec] += v;
+          if (v) {
+            const k = p.product_sku || p.product_id;
+            const it = items[code][k] = items[code][k] || [k, p.product || '', 0, 0];
+            it[2] += v; if (Number(p.order_source) === 1) it[3] += v;
+          }
           if (sec === 'Unclassified' && v) {
             const k = p.product_sku || p.product_id;
             const u = o.unknown[k] = o.unknown[k] || { sku: k, name: p.product || '', sales: 0 };
@@ -86,6 +94,7 @@
         o.sales.all = r2(o.sales.all); o.sales.cashier = r2(o.sales.cashier);
         for (const ch of ['all', 'cashier']) for (const s of SECTIONS) o.sections[ch][s] = r2(o.sections[ch][s]);
         o.unknown = Object.values(o.unknown).map(u => ({ ...u, sales: r2(u.sales) })).sort((a, b) => b.sales - a.sales);
+        o.items = Object.values(items[code] || {}).map(([s, n, a, c]) => [s, n, r2(a), r2(c)]).sort((a, b) => b[2] - a[2]);
         rows.push({ code, month, data: o });
       }
     }

@@ -126,3 +126,15 @@ test('importSales: full access only, through the signed-in session', async () =>
   const cfg = await call(w, { op: 'config' }, await token('u1'));
   assert.deepEqual(cfg.body.branches, ['A', 'B']);
 });
+
+test('importSales: the product list is kept, cleaned and capped', async () => {
+  const w = world();
+  const items = [['FGBT-1', 'اسبريسو\n', 120.5, 100], ['FGBT-2', '<b>x</b>', -4, 'bad'], 'junk', [null, 'no sku', 1, 1]];
+  const ok = await call(w, { op: 'importSales', rows: [{ code: 'A', month: '2027-04', data: { sales: { all: 116.5, cashier: 100 }, through: 1, items } }] }, await token('u1'));
+  assert.equal(ok.body.saved, 1);
+  const saved = w.sales.find(x => x.month === '2027-04');
+  assert.deepEqual(saved.data.items, [['FGBT-1', 'اسبريسو ', 120.5, 100], ['FGBT-2', '<b>x</b>', 0, 0]]);
+  const old = await call(w, { op: 'importSales', rows: [{ code: 'A', month: '2027-05', data: { sales: { all: 1, cashier: 1 }, through: 1 } }] }, await token('u1'));
+  assert.equal(old.body.saved, 1);
+  assert.equal(w.sales.find(x => x.month === '2027-05').data.items, undefined);
+});

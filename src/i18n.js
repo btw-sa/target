@@ -26,7 +26,20 @@
     sGate: 'الحد الأدنى للصرف', thSalesFull: 'المبيعات: كامل عند تحقيق', thSalesHalf: 'المبيعات: نصف عند تحقيق', thCompFull: 'الشكاوى: كامل إذا لم تتجاوز', thCompHalf: 'الشكاوى: نصف إذا لم تتجاوز', thVisitFull: 'الزيارات: كامل من', thVisitHalf: 'الزيارات: نصف من', thTrainMin: 'التدريب: الحد الأدنى', sPool: 'نسبة المبلغ من المبيعات', sRound: 'التقريب (ريال)', sMixUplift: 'زيادة حصة الأقسام (نقطة مئوية)', settingsLog: 'سجل تعديل الإعدادات',
     calType: 'النوع', tClosure: 'إغلاق', tAbnormal: 'شهر غير طبيعي (لا يُستخدم كأساس)', tFactor: 'معامل موسم', tManual: 'تارجت يدوي', fromDay: 'من يوم', toDay: 'إلى يوم', value: 'القيمة',
     suggested: 'مقترح من النظام، يحتاج تأكيد', suggestLow: 'مبيعات أقل بكثير من المعتاد، هل كان الفرع مغلقاً جزءاً من الشهر؟',
-    who: 'من', when: 'متى', what: 'ماذا', oldV: 'قبل', newV: 'بعد', lang: 'English', theme: 'الوضع الداكن', dataNote: 'المبيعات من فوديكس: صافي بدون ضريبة.', allBranches: 'كل الفروع'
+    who: 'من', when: 'متى', what: 'ماذا', oldV: 'قبل', newV: 'بعد', lang: 'English', theme: 'الوضع الداكن', dataNote: 'المبيعات من فوديكس: صافي بدون ضريبة.', allBranches: 'كل الفروع',
+    board: 'جدول الفروع', products: 'المنتجات', boardScore: 'نقاط كل بند', boardSections: 'مبيعات الأقسام', basisNow: 'المبيعات حسب',
+    Coffee: 'قهوة', Dessert: 'حلا', Bakery: 'مخبوزات', Sandwich: 'ساندويش', Other: 'أخرى', Unclassified: 'غير مصنّف', section: 'القسم', allSections: 'كل الأقسام',
+    product: 'المنتج', sku: 'الرمز', mixShare: 'حصة الحلا + المخبوزات + الساندويش', noSalesMonth: 'منتجات مصنّفة بدون مبيعات هذا الشهر',
+    prodHint: 'غيّر قسم أي منتج ثم اضغط حفظ. القسم يحدد حصة الحلا والمخبوزات والساندويش في التقييم، ويُطبّق من المزامنة القادمة.',
+    prodNoItems: 'أسماء المنتجات ومبيعاتها تظهر بعد أول مزامنة من فوديكس بالنسخة الجديدة. حتى ذلك الحين تظهر الرموز وأقسامها فقط.',
+    prodUncl: 'منتجات بدون قسم: اختر لها قسماً واحفظ.', unsaved: 'تغييرات غير محفوظة', visitN: 'الزيارة',
+    hManagers: 'كم مدير في الفرع هذا الشهر. لكل مدير {p} نقطة في توزيع الحافز.',
+    hStaff: 'عدد الموظفين الذين يستحقون الحافز. لكل موظف {p} نقطة، والتوزيع بالتساوي بينهم.',
+    hPayout: 'كم يُصرف من مبلغ حافز الفرع، من 0 إلى 100. الباقي يرجع للشركة.',
+    hComplaints: 'عدد الشكاوى في الشهر. تُقسم على عدد الطلبات: حتى {f} = {w} نقطة، حتى {h} = النصف، أكثر = صفر.',
+    hTraining: 'نسبة إنجاز التدريب أونلاين. من {m} فأعلى تأخذ {w} × النسبة، أقل = صفر.',
+    hVisits: 'اختر علامة كل زيارة (1 إلى 100). تُحسب أقل زيارة في الشهر: {f} فأعلى = {w} نقطة، {h} فأعلى = النصف، أقل أو بدون زيارة = صفر.',
+    hVisitsNow: 'أقل زيارة الآن: {v} ← {p} من {w} نقطة.'
   };
   const en = {
     app: 'Targets & Incentives', trial: 'Trial copy: data is kept on this device only and nothing is sent to a server.',
@@ -54,7 +67,20 @@
     sGate: 'Minimum to be paid', thSalesFull: 'Sales: full at achievement', thSalesHalf: 'Sales: half at achievement', thCompFull: 'Complaints: full if rate ≤', thCompHalf: 'Complaints: half if rate ≤', thVisitFull: 'Visits: full at ≥', thVisitHalf: 'Visits: half at ≥', thTrainMin: 'Training: minimum', sPool: 'Pool share of sales', sRound: 'Rounding (SAR)', sMixUplift: 'Section-share uplift (points)', settingsLog: 'Settings change log',
     calType: 'Type', tClosure: 'Closure', tAbnormal: 'Abnormal month (not used as a base)', tFactor: 'Season factor', tManual: 'Manual target', fromDay: 'From day', toDay: 'To day', value: 'Value',
     suggested: 'Suggested by the system, needs confirming', suggestLow: 'Sales far below normal. Was the branch closed part of the month?',
-    who: 'Who', when: 'When', what: 'What', oldV: 'Before', newV: 'After', lang: 'العربية', theme: 'Dark mode', dataNote: 'Sales from Foodics: net, before VAT.', allBranches: 'All branches'
+    who: 'Who', when: 'When', what: 'What', oldV: 'Before', newV: 'After', lang: 'العربية', theme: 'Dark mode', dataNote: 'Sales from Foodics: net, before VAT.', allBranches: 'All branches',
+    board: 'All branches', products: 'Products', boardScore: 'Points by item', boardSections: 'Sales by section', basisNow: 'Sales basis',
+    Coffee: 'Coffee', Dessert: 'Dessert', Bakery: 'Bakery', Sandwich: 'Sandwich', Other: 'Other', Unclassified: 'Unclassified', section: 'Section', allSections: 'All sections',
+    product: 'Product', sku: 'SKU', mixShare: 'Dessert + bakery + sandwich share', noSalesMonth: 'Classified products with no sales this month',
+    prodHint: 'Change a product\'s section, then Save. The section sets the dessert, bakery and sandwich share in the score, from the next sync.',
+    prodNoItems: 'Product names and sales appear after the first Foodics sync with the new version. Until then only codes and sections show.',
+    prodUncl: 'Products with no section: pick one and save.', unsaved: 'Unsaved changes', visitN: 'Visit',
+    hManagers: 'How many managers the branch has this month. Each manager gets {p} points in the split.',
+    hStaff: 'Staff who share the incentive. Each gets {p} point, split equally.',
+    hPayout: 'How much of the branch pool is paid, 0 to 100. The rest stays with the company.',
+    hComplaints: 'Complaints this month, divided by orders: up to {f} = {w} points, up to {h} = half, more = zero.',
+    hTraining: 'Online training completion. From {m}: {w} × completion; below = zero.',
+    hVisits: 'Pick each visit\'s score (1 to 100). The lowest visit of the month counts: {f}+ = {w} points, {h}+ = half, below or no visit = zero.',
+    hVisitsNow: 'Lowest visit now: {v} → {p} of {w} points.'
   };
   const months = {
     ar: ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'],

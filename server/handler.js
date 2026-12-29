@@ -150,7 +150,9 @@
             sections: { all: sec(d.sections && d.sections.all), cashier: sec(d.sections && d.sections.cashier) },
             through: Math.max(0, Math.min(31, Math.floor(num(d.through)))),
             daily: Array.isArray(d.daily) ? d.daily.slice(0, 31).map(x => ({ day: num(x.day), dow: num(x.dow) % 7, sales: num(x.sales) })) : undefined,
-            unknown: Array.isArray(d.unknown) ? d.unknown.slice(0, 200).map(x => ({ sku: String(x.sku).slice(0, 40), name: String(x.name || '').slice(0, 120), sales: num(x.sales) })) : []
+            unknown: Array.isArray(d.unknown) ? d.unknown.slice(0, 200).map(x => ({ sku: String(x.sku).slice(0, 40), name: String(x.name || '').slice(0, 120), sales: num(x.sales) })) : [],
+            items: Array.isArray(d.items) ? d.items.slice(0, 1000).filter(x => Array.isArray(x) && x[0] != null)
+              .map(x => [String(x[0]).slice(0, 40), String(x[1] || '').replace(/[\u0000-\u001f]/g, ' ').slice(0, 120), num(x[2]), num(x[3])]) : undefined
           } });
         }
         if (clean.length) await sales.upsert(clean);
